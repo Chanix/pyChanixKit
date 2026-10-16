@@ -6,6 +6,7 @@ from . import langKit
 from . import commonKit
 
 # 导出接口
-__all__ = ["langKit", "commonKit"]
+# __all__ = ["langKit", "commonKit"]
+__all__ = ["langKit"]
 
 
