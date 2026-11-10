@@ -1,3 +1,3 @@
 # pyChanixKit
 
-Python 常用工具
+Chanix 常用的一些工具和函数

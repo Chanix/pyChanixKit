@@ -1,11 +1,11 @@
 [project]
 name = "pychanixkit"
 version = "0.1.0"
-description = "Add your description here"
+description = "Chanix's python kit"
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = "~=3.12.0"
 dependencies = [
     "pillow>=13.0.0",
 ]
