@@ -3,6 +3,53 @@ import socket
 import sys
 import os
 
+def parse_arg_to_dict(argv: list[str] | None = None) -> dict[str, str]:
+    """解析命令行参数，支持 --key value 和 --key=value 两种形式。
+
+    - 选项前缀支持 '-' 和 '--'。
+    - 遇到单独的 '--' 时终止选项解析，其后的 token 全部视为值/位置参数。
+    - 一个选项后跟多个非选项 token 时，用空格拼接为一个值。
+    - 重复 key 后者覆盖前者。
+    - 无值选项记为 ''。
+    - 孤儿值（前面没有 key 的 token）被忽略。
+    """
+    tokens = (sys.argv if argv is None else argv)[1:]
+    ret: dict[str, str] = {}
+    i, n = 0, len(tokens)
+
+    while i < n:
+        tok = tokens[i]
+
+        # 终止符：'--' 之后不再解析为选项
+        if tok == '--':
+            i += 1
+            while i < n:
+                # 这里按需处理位置参数；当前策略：忽略
+                i += 1
+            break
+
+        if not tok.startswith('-'):
+            i += 1                       # 孤儿值：忽略
+            continue
+
+        k = tok.lstrip('-')
+        i += 1
+
+        if '=' in k:                     # --key=value
+            k, _, val = k.partition('=')
+            if k:
+                ret[k] = val
+            continue
+
+        vals = []                        # --key value1 value2 ...
+        while i < n and not tokens[i].startswith('-') and tokens[i] != '--':
+            vals.append(tokens[i])
+            i += 1
+        if k:
+            ret[k] = ' '.join(vals)
+
+    return ret
+
 # 当前运行是否编译过
 def is_compiled() -> bool:
     """

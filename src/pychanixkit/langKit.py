@@ -1,14 +1,138 @@
 from __future__ import annotations
 
+import ctypes
 import json
+import locale
 import logging
+import os
+import subprocess
+import sys
 import threading
+from _thread import LockType
 
 logger: logging.Logger = logging.getLogger(__name__)
 
 _data: dict[str, str] = {}
-_lock = threading.Lock()
+_lock: LockType = threading.Lock()
 
+
+# ---------------------------------------------------------------------------
+# 语言检测
+# ---------------------------------------------------------------------------
+
+def _get_language_windows() -> str:
+    """Windows：通过 API 获取当前用户界面语言，返回如 'zh_CN'。"""
+    lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+    return locale.windows_locale.get(lang_id, "")
+
+
+def _get_language_macos() -> str:
+    """macOS：读取 AppleLanguages 首选语言，返回如 'zh-Hans'。"""
+    try:
+        result = subprocess.run(
+            ["defaults", "read", "-g", "AppleLanguages"],
+            capture_output=True, text=True, check=True,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return ""
+
+    # 输出形如：
+    # (
+    #     "zh-Hans",
+    #     en,
+    #     "zh-Hant"
+    # )
+    for line in result.stdout.splitlines():
+        token = line.strip().strip(",()").strip().strip('"')
+        if token and token not in ("(", ")"):
+            return token
+    return ""
+
+
+def _get_language_linux() -> str:
+    """Linux / 其他 Unix：按优先级读取语言环境变量。"""
+    for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+        val = os.environ.get(var)
+        if val:
+            # LANGUAGE 可能是 'zh_CN:en' 这样的列表，取第一个
+            return val.split(":")[0]
+    return ""
+
+
+def get_system_language() -> str:
+    """获取当前操作系统的语言原始值（各平台格式不同）。"""
+    if sys.platform == "win32":
+        return _get_language_windows()
+    if sys.platform == "darwin":
+        return _get_language_macos()
+    return _get_language_linux()
+
+
+# ---------------------------------------------------------------------------
+# 语言解析：原始值 -> 候选键列表
+# ---------------------------------------------------------------------------
+
+DEFAULT_LANG: str = "en"
+
+# 繁体标记：中文里出现任一即判为繁体，其余一律简体
+TRADITIONAL_MARKERS: set[str] = {"hant", "tw", "hk", "mo"}
+
+
+def _dedup(items: list[str]) -> list[str]:
+    """保序去重。"""
+    seen: set[str] = set()
+    out: list[str] = []
+    for x in items:
+        if x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
+
+
+def resolve_language_candidates(raw: str,
+                                default: str = DEFAULT_LANG) -> list[str]:
+    """把平台原始语言值解析为按优先级排序的候选资源键列表。
+
+    只产出候选顺序，不关心文件是否存在，由调用方按实际文件取舍。
+
+    示例：
+      'en_GB'       -> ['en_gb', 'en', default]
+      'zh_TW'       -> ['zh_hant', 'zh_tw', 'zh', default]
+      'zh'          -> ['zh_hans', 'zh', default]
+      'ja_JP'       -> ['ja_jp', 'ja', default]
+      'fr_FR'       -> ['fr_fr', 'fr', default]
+      ''            -> [default]
+    """
+    if not raw:
+        return [default]
+
+    base = raw.split(".")[0].replace("-", "_").lower()
+    parts = base.split("_")
+    lang = parts[0]
+    candidates: list[str] = []
+
+    # ---- 中文：含 hant/tw/hk/mo 为繁体，其余简体 ----
+    if lang == "zh":
+        is_traditional = any(p in TRADITIONAL_MARKERS for p in parts[1:])
+        candidates.append("zh_hant" if is_traditional else "zh_hans")
+        # 地区变体（zh_tw / zh_hk / zh_cn ...），供按地区细分的语言包使用
+        if len(parts) >= 2:
+            candidates.append(f"zh_{parts[1]}")
+        candidates.append("zh")
+        candidates.append(default)
+        return _dedup(candidates)
+
+    # ---- 非中文：xx_yy -> xx -> default ----
+    if len(parts) >= 2:
+        candidates.append(f"{lang}_{parts[1]}")
+    candidates.append(lang)
+    candidates.append(default)
+    return _dedup(candidates)
+
+
+# ---------------------------------------------------------------------------
+# 文本查找
+# ---------------------------------------------------------------------------
 
 def get_text(text: str) -> str:
     """用标签，即 "文字@位置" 的方式来进行多国语言文本的定位。
@@ -53,6 +177,10 @@ def get_text(text: str) -> str:
     return text.split('@', 1)[0]
 
 
+# ---------------------------------------------------------------------------
+# 语言包加载
+# ---------------------------------------------------------------------------
+
 def load_from_dict(data: dict, need_clear: bool = False) -> bool:
     """
     从 dict 加载语言包。
@@ -74,12 +202,15 @@ def load_from_dict(data: dict, need_clear: bool = False) -> bool:
           中间的空状态。
     """
     if not isinstance(data, dict):
+        # noinspection unreachable-code
         logger.error('Language data must be a dict.')
         return False
+
     with _lock:
         if need_clear:
             _data.clear()
         _data.update(data)
+
     logger.debug(f'Loaded {len(data)} entries from dict.')
     return True
 
@@ -109,6 +240,7 @@ def load_from_json_file(file_path: str, encoding: str = 'utf-8-sig',
         - JSON 根节点必须是对象（dict），数组、字符串等根节点会被拒绝。
     """
     logger.debug(f'load_from_json_file {file_path}, {encoding}, {need_clear}')
+    # noinspection broad-exception
     try:
         with open(file_path, encoding=encoding) as f:
             dict_from_file = json.load(f)
@@ -129,6 +261,86 @@ def load_from_json_file(file_path: str, encoding: str = 'utf-8-sig',
     return load_from_dict(dict_from_file, need_clear=need_clear)
 
 
+def scan_language_files(lang_dir: str) -> set[str]:
+    """扫描目录下所有 .json 文件，返回小写键集合（不含扩展名）。
+
+    扫描失败（目录不存在、无权限等）时返回空集合并记录日志，不抛异常。
+    """
+    result: set[str] = set()
+    try:
+        for name in os.listdir(lang_dir):
+            if name.lower().endswith(".json"):
+                result.add(name[:-5].lower())
+    except OSError:
+        logger.exception(f'Failed to scan language dir: {lang_dir}')
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 高层入口：检测语言并加载
+# ---------------------------------------------------------------------------
+
+def init_language(lang_dir: str | None = None,
+                  fallback_lang: str = DEFAULT_LANG,
+                  encoding: str = 'utf-8-sig') -> str:
+    """检测系统语言，按实际存在的文件加载语言包。
+
+    加载顺序：
+      1. 兜底语言包（`fallback_lang`，默认 'en'），保证任何文本都有基础译文；
+      2. 候选列表中第一个实际存在的语言包（`need_clear=False`），覆盖兜底包
+         中的同名键。
+
+    例如系统为英式英语、目录中有 `en.json` 和 `en_gb.json`：
+      - 先加载 `en.json`
+      - 再加载 `en_gb.json`
+    这样 `en_gb.json` 缺失的键自动回落到 `en.json`。
+
+    Args:
+        lang_dir (str | None): 语言包目录。为 None 时只解析语言、不加载文件，
+            返回候选列表中的第一项（不保证该文件存在），适合调用方自行决定
+            加载方式。
+        fallback_lang (str): 兜底语言键，默认 'en'。
+        encoding (str): JSON 文件编码，默认 'utf-8-sig'。
+
+    Returns:
+        str: 实际加载的语言键（候选列表中第一个存在文件的键）；若候选都
+            不存在则返回 `fallback_lang`。`lang_dir=None` 时返回候选列表第一项。
+    """
+    raw = get_system_language()
+    candidates = resolve_language_candidates(raw)
+    logger.info(f'System language raw={raw!r}, candidates={candidates}')
+
+    if lang_dir is None:
+        return candidates[0]
+
+    base_dir = lang_dir.rstrip('/\\')
+    existing = scan_language_files(base_dir)
+    logger.debug(f'Available language files: {sorted(existing)}')
+
+    # 1. 兜底语言包
+    if fallback_lang in existing:
+        load_from_json_file(os.path.join(base_dir, f'{fallback_lang}.json'),
+                            encoding=encoding)
+    else:
+        logger.warning(f'Fallback language pack missing: {fallback_lang}.json')
+
+    # 2. 候选列表中第一个存在的包（跳过兜底本身，避免重复加载）
+    for cand in candidates:
+        if cand == fallback_lang:
+            continue
+        if cand in existing:
+            load_from_json_file(os.path.join(base_dir, f'{cand}.json'),
+                                encoding=encoding)
+            return cand
+
+    logger.info(f'No candidate language pack found, using fallback: {fallback_lang}')
+    return fallback_lang
+
+
+# ---------------------------------------------------------------------------
+# 自测
+# ---------------------------------------------------------------------------
+
 if __name__ == '__main__':
     logging.basicConfig(
         level=logging.DEBUG,
@@ -136,6 +348,43 @@ if __name__ == '__main__':
         force=True,
     )
 
+    # ---- 候选列表验证 ----
+    cases = [
+        ("zh",          ["zh_hans", "zh", "en"]),
+        ("zh_CN",       ["zh_hans", "zh_cn", "zh", "en"]),
+        ("zh_SG",       ["zh_hans", "zh_sg", "zh", "en"]),
+        ("zh-Hans",     ["zh_hans", "zh_hans", "zh", "en"]),   # 去重后同下
+        ("zh-Hans-CN",  ["zh_hans", "zh_hans", "zh", "en"]),   # 去重后同下
+        ("zh_TW",       ["zh_hant", "zh_tw", "zh", "en"]),
+        ("zh_HK",       ["zh_hant", "zh_hk", "zh", "en"]),
+        ("zh_MO",       ["zh_hant", "zh_mo", "zh", "en"]),
+        ("zh-Hant",     ["zh_hant", "zh_hant", "zh", "en"]),
+        ("zh-Hant-TW",  ["zh_hant", "zh_hant", "zh", "en"]),
+        ("zh_XX",       ["zh_hans", "zh_xx", "zh", "en"]),
+        ("en_US",       ["en_us", "en", "en"]),
+        ("en_GB",       ["en_gb", "en", "en"]),
+        ("en_AU",       ["en_au", "en", "en"]),
+        ("en",          ["en", "en"]),
+        ("ja_JP",       ["ja_jp", "ja", "en"]),
+        ("ja",          ["ja", "en"]),
+        ("de_DE",       ["de_de", "de", "en"]),
+        ("ru_RU",       ["ru_ru", "ru", "en"]),
+        ("fr_FR",       ["fr_fr", "fr", "en"]),
+        ("",            ["en"]),
+    ]
+    print('候选列表验证:')
+    ok = True
+    for raw_case, expected in cases:
+        got = resolve_language_candidates(raw_case)
+        # 期望值手工写了未去重的中间态，这里用去重后比较更稳妥
+        expected_dedup = _dedup(expected)
+        status = 'OK  ' if got == expected_dedup else 'FAIL'
+        if got != expected_dedup:
+            ok = False
+        print(f'  [{status}] {raw_case!r:14} -> {got} (期望 {expected_dedup})')
+    print('全部通过\n' if ok else '存在失败用例\n')
+
+    # ---- 文本查找验证 ----
     load_from_dict({
         'this is a text': '这是一行字符串',
         'this is a text@somewhere': '特殊指定的字符串',
@@ -145,3 +394,9 @@ if __name__ == '__main__':
     print(get_text('this is a text'))
     print(get_text('Text without defined@somewhere'))
     print(get_text('Text without defined'))
+
+    # ---- 语言检测 ----
+    raw = get_system_language()
+    candidates = resolve_language_candidates(raw)
+    print(f'\n系统语言原始值: {raw!r}')
+    print(f'候选资源键:     {candidates}')
