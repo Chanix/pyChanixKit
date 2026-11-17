@@ -21,13 +21,17 @@ _lock: LockType = threading.Lock()
 # ---------------------------------------------------------------------------
 
 def _get_language_windows() -> str:
-    """Windows：通过 API 获取当前用户界面语言，返回如 'zh_CN'。"""
+    """
+    Windows：通过 API 获取当前用户界面语言，返回如 'zh_CN'。
+    """
     lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
-    return locale.windows_locale.get(lang_id, "")
+    return locale.windows_locale.get(lang_id) or ""
 
 
 def _get_language_macos() -> str:
-    """macOS：读取 AppleLanguages 首选语言，返回如 'zh-Hans'。"""
+    """
+    macOS：读取 AppleLanguages 首选语言，返回如 'zh-Hans'。
+    """
     try:
         result = subprocess.run(
             ["defaults", "read", "-g", "AppleLanguages"],
@@ -42,6 +46,8 @@ def _get_language_macos() -> str:
     #     en,
     #     "zh-Hant"
     # )
+    # 逐行解析，取第一个有效 token。若某版本输出压成单行，
+    # 逐行逻辑仍能取到第一个 token（可能带前导括号，strip 后可用）。
     for line in result.stdout.splitlines():
         token = line.strip().strip(",()").strip().strip('"')
         if token and token not in ("(", ")"):
@@ -50,7 +56,9 @@ def _get_language_macos() -> str:
 
 
 def _get_language_linux() -> str:
-    """Linux / 其他 Unix：按优先级读取语言环境变量。"""
+    """
+    Linux / 其他 Unix：按优先级读取语言环境变量。
+    """
     for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
         val = os.environ.get(var)
         if val:
@@ -60,7 +68,9 @@ def _get_language_linux() -> str:
 
 
 def get_system_language() -> str:
-    """获取当前操作系统的语言原始值（各平台格式不同）。"""
+    """
+    获取当前操作系统的语言原始值（各平台格式不同）。
+    """
     if sys.platform == "win32":
         return _get_language_windows()
     if sys.platform == "darwin":
@@ -94,15 +104,20 @@ def resolve_language_candidates(raw: str,
     """把平台原始语言值解析为按优先级排序的候选资源键列表。
 
     只产出候选顺序，不关心文件是否存在，由调用方按实际文件取舍。
+    候选列表按“从具体到泛”排序，调用方加载时应反向遍历（从泛到具体），
+    让更具体的包覆盖更泛的包，缺失键自然回落。
 
     示例：
       'en_GB'       -> ['en_gb', 'en', default]
       'zh_TW'       -> ['zh_hant', 'zh_tw', 'zh', default]
+      'zh-Hant-TW'  -> ['zh_hant', 'zh_tw', 'zh', default]
       'zh'          -> ['zh_hans', 'zh', default]
       'ja_JP'       -> ['ja_jp', 'ja', default]
       'fr_FR'       -> ['fr_fr', 'fr', default]
       ''            -> [default]
     """
+    default = default or DEFAULT_LANG
+
     if not raw:
         return [default]
 
@@ -115,9 +130,15 @@ def resolve_language_candidates(raw: str,
     if lang == "zh":
         is_traditional = any(p in TRADITIONAL_MARKERS for p in parts[1:])
         candidates.append("zh_hant" if is_traditional else "zh_hans")
-        # 地区变体（zh_tw / zh_hk / zh_cn ...），供按地区细分的语言包使用
-        if len(parts) >= 2:
-            candidates.append(f"zh_{parts[1]}")
+
+        # 地区变体：取最后一个非 hans/hant 的标签作为地区
+        region = None
+        for p in parts[1:]:
+            if p not in ("hans", "hant"):
+                region = p
+        if region:
+            candidates.append(f"zh_{region}")
+
         candidates.append("zh")
         candidates.append(default)
         return _dedup(candidates)
@@ -135,7 +156,8 @@ def resolve_language_candidates(raw: str,
 # ---------------------------------------------------------------------------
 
 def get_text(text: str) -> str:
-    """用标签，即 "文字@位置" 的方式来进行多国语言文本的定位。
+    """
+    用标签，即 "文字@位置" 的方式来进行多国语言文本的定位。
 
     例如 "Downloading...@dlkit:download:label1" 表示：该文本串在 dlkit 包的
     download 函数里面定义的 label1 中被使用。这样设计的目的在于能够精确定位到
@@ -242,6 +264,7 @@ def load_from_json_file(file_path: str, encoding: str = 'utf-8-sig',
     logger.debug(f'load_from_json_file {file_path}, {encoding}, {need_clear}')
     # noinspection broad-exception
     try:
+        # noinspection shadowing-names
         with open(file_path, encoding=encoding) as f:
             dict_from_file = json.load(f)
     except FileNotFoundError:
@@ -261,16 +284,20 @@ def load_from_json_file(file_path: str, encoding: str = 'utf-8-sig',
     return load_from_dict(dict_from_file, need_clear=need_clear)
 
 
-def scan_language_files(lang_dir: str) -> set[str]:
-    """扫描目录下所有 .json 文件，返回小写键集合（不含扩展名）。
-
-    扫描失败（目录不存在、无权限等）时返回空集合并记录日志，不抛异常。
+def scan_language_files(lang_dir: str) -> dict[str, str]:
     """
-    result: set[str] = set()
+    扫描目录下所有 .json 文件，返回 {小写键: 实际文件名} 映射。
+
+    返回实际文件名而非小写键本身，是为了在大小写敏感的文件系统（Linux）上
+    拼路径时使用真实文件名，避免 `en.json` 与 `en.JSON` 的静默失配。
+
+    扫描失败（目录不存在、无权限等）时返回空字典并记录日志，不抛异常。
+    """
+    result: dict[str, str] = {}
     try:
         for name in os.listdir(lang_dir):
             if name.lower().endswith(".json"):
-                result.add(name[:-5].lower())
+                result[name[:-5].lower()] = name
     except OSError:
         logger.exception(f'Failed to scan language dir: {lang_dir}')
     return result
@@ -280,35 +307,30 @@ def scan_language_files(lang_dir: str) -> set[str]:
 # 高层入口：检测语言并加载
 # ---------------------------------------------------------------------------
 
-def init_language(lang_dir: str | None = None,
-                  fallback_lang: str = DEFAULT_LANG,
-                  encoding: str = 'utf-8-sig') -> str:
-    """检测系统语言，按实际存在的文件加载语言包。
+def _load_language(raw: str, lang_dir: str | None,
+                   fallback_lang: str, encoding: str) -> str:
+    """
+    按原始语言值加载语言包（内部实现，供 init_language / init_language_as 共用）。
 
-    加载顺序：
-      1. 兜底语言包（`fallback_lang`，默认 'en'），保证任何文本都有基础译文；
-      2. 候选列表中第一个实际存在的语言包（`need_clear=False`），覆盖兜底包
-         中的同名键。
+    加载顺序（从泛到具体，后者覆盖前者）：
 
-    例如系统为英式英语、目录中有 `en.json` 和 `en_gb.json`：
-      - 先加载 `en.json`
-      - 再加载 `en_gb.json`
-    这样 `en_gb.json` 缺失的键自动回落到 `en.json`。
+    1. 兜底语言包（`fallback_lang`），保证任何文本都有基础译文；
+    2. 候选列表中所有实际存在的语言包，按从泛到具体的顺序依次加载
+       （`need_clear=False`），更具体的包覆盖更泛的包的同名键。
 
     Args:
-        lang_dir (str | None): 语言包目录。为 None 时只解析语言、不加载文件，
-            返回候选列表中的第一项（不保证该文件存在），适合调用方自行决定
-            加载方式。
-        fallback_lang (str): 兜底语言键，默认 'en'。
-        encoding (str): JSON 文件编码，默认 'utf-8-sig'。
+        raw (str): 原始语言值，如 'zh_CN'、'ja_JP'，由调用方决定来源。
+        lang_dir (str | None): 语言包目录。为 None 时不加载文件，
+            返回候选列表中的第一项。
+        fallback_lang (str): 兜底语言键。
+        encoding (str): JSON 文件编码。
 
     Returns:
-        str: 实际加载的语言键（候选列表中第一个存在文件的键）；若候选都
-            不存在则返回 `fallback_lang`。`lang_dir=None` 时返回候选列表第一项。
+        str: 实际加载的最具体语言键；候选都不存在时返回 `fallback_lang`。
+            `lang_dir=None` 时返回候选列表第一项。
     """
-    raw = get_system_language()
-    candidates = resolve_language_candidates(raw)
-    logger.info(f'System language raw={raw!r}, candidates={candidates}')
+    candidates: list[str] = resolve_language_candidates(raw)
+    logger.debug(f'Language raw={raw!r}, candidates={candidates}')
 
     if lang_dir is None:
         return candidates[0]
@@ -319,22 +341,98 @@ def init_language(lang_dir: str | None = None,
 
     # 1. 兜底语言包
     if fallback_lang in existing:
-        load_from_json_file(os.path.join(base_dir, f'{fallback_lang}.json'),
-                            encoding=encoding)
+        load_from_json_file(
+            os.path.join(base_dir, existing[fallback_lang]),
+            encoding=encoding,
+        )
     else:
         logger.warning(f'Fallback language pack missing: {fallback_lang}.json')
 
-    # 2. 候选列表中第一个存在的包（跳过兜底本身，避免重复加载）
-    for cand in candidates:
+    # 2. 候选包按“从泛到具体”加载
+    # candidates 是“从具体到泛”，反转后从泛到具体，后者覆盖前者
+    # noinspection shadowing-names
+    loaded: list[str] = []
+    for cand in reversed(candidates):
         if cand == fallback_lang:
             continue
         if cand in existing:
-            load_from_json_file(os.path.join(base_dir, f'{cand}.json'),
-                                encoding=encoding)
-            return cand
+            load_from_json_file(
+                os.path.join(base_dir, existing[cand]),
+                encoding=encoding,
+            )
+            loaded.append(cand)
+
+    if loaded:
+        return loaded[-1]
 
     logger.info(f'No candidate language pack found, using fallback: {fallback_lang}')
     return fallback_lang
+
+
+def init_language(lang_dir: str | None = None,
+                  fallback_lang: str = DEFAULT_LANG,
+                  encoding: str = 'utf-8-sig') -> str:
+    """
+    检测系统语言，按实际存在的文件加载语言包。
+
+    加载顺序（从泛到具体，后者覆盖前者）：
+
+    1. 兜底语言包（`fallback_lang`，默认 'en'），保证任何文本都有基础译文；
+    2. 候选列表中所有实际存在的语言包，按从泛到具体的顺序依次加载
+       （`need_clear=False`），更具体的包覆盖更泛的包的同名键。
+
+    例如系统为台湾繁体中文、目录中有 `en.json`、`zh.json`、`zh_tw.json`：
+      - 先加载 `en.json`
+      - 再加载 `zh.json`（覆盖 en 的同名键）
+      - 最后加载 `zh_tw.json`（覆盖 zh 的同名键）
+    这样 `zh_tw.json` 缺失的键回落到 `zh.json`，再缺失回落到 `en.json`。
+
+    Args:
+        lang_dir (str | None): 语言包目录。为 None 时只解析语言、不加载文件，
+            返回候选列表中的第一项（不保证该文件存在），适合调用方自行决定
+            加载方式，不要直接用于拼路径。
+        fallback_lang (str): 兜底语言键，默认 'en'。
+        encoding (str): JSON 文件编码，默认 'utf-8-sig'。
+
+    Returns:
+        str: 实际加载的最具体语言键（候选列表中存在文件的最后一个）；若候选
+            都不存在则返回 `fallback_lang`。`lang_dir=None` 时返回候选列表第一项。
+    """
+    return _load_language(get_system_language(), lang_dir,
+                          fallback_lang, encoding)
+
+
+def init_language_as(lang: str,
+                     lang_dir: str | None = None,
+                     fallback_lang: str = DEFAULT_LANG,
+                     encoding: str = 'utf-8-sig') -> str:
+    """
+    按指定语言加载语言包，跳过系统语言检测。
+
+    适合“用户在设置里手工指定语言”的场景。候选解析和加载逻辑与
+    :func:`init_language` 完全一致，只是原始语言值由调用方给出，
+    不再从操作系统读取。
+
+    如果指定语言的候选包都不存在，回退到 `fallback_lang` 并记录 warning。
+    调用方可通过返回值判断实际加载的是哪个语言（返回 `fallback_lang` 说明
+    指定的语言没有生效）。
+
+    Args:
+        lang (str): 指定的原始语言值，如 'zh_CN'、'ja_JP'、'zh-Hant-TW'。
+            为空字符串时等价于不指定，直接走兜底。
+        lang_dir (str | None): 语言包目录。为 None 时只解析语言、不加载文件，
+            返回候选列表中的第一项。
+        fallback_lang (str): 兜底语言键，默认 'en'。
+        encoding (str): JSON 文件编码，默认 'utf-8-sig'。
+
+    Returns:
+        str: 实际加载的最具体语言键；候选都不存在时返回 `fallback_lang`。
+            `lang_dir=None` 时返回候选列表第一项。
+    """
+    if not lang:
+        logger.warning('init_language_as called with empty lang, '
+                       'falling back to fallback_lang')
+    return _load_language(lang, lang_dir, fallback_lang, encoding)
 
 
 # ---------------------------------------------------------------------------
@@ -350,33 +448,32 @@ if __name__ == '__main__':
 
     # ---- 候选列表验证 ----
     cases = [
-        ("zh",          ["zh_hans", "zh", "en"]),
-        ("zh_CN",       ["zh_hans", "zh_cn", "zh", "en"]),
-        ("zh_SG",       ["zh_hans", "zh_sg", "zh", "en"]),
-        ("zh-Hans",     ["zh_hans", "zh_hans", "zh", "en"]),   # 去重后同下
-        ("zh-Hans-CN",  ["zh_hans", "zh_hans", "zh", "en"]),   # 去重后同下
-        ("zh_TW",       ["zh_hant", "zh_tw", "zh", "en"]),
-        ("zh_HK",       ["zh_hant", "zh_hk", "zh", "en"]),
-        ("zh_MO",       ["zh_hant", "zh_mo", "zh", "en"]),
-        ("zh-Hant",     ["zh_hant", "zh_hant", "zh", "en"]),
-        ("zh-Hant-TW",  ["zh_hant", "zh_hant", "zh", "en"]),
-        ("zh_XX",       ["zh_hans", "zh_xx", "zh", "en"]),
-        ("en_US",       ["en_us", "en", "en"]),
-        ("en_GB",       ["en_gb", "en", "en"]),
-        ("en_AU",       ["en_au", "en", "en"]),
-        ("en",          ["en", "en"]),
-        ("ja_JP",       ["ja_jp", "ja", "en"]),
-        ("ja",          ["ja", "en"]),
-        ("de_DE",       ["de_de", "de", "en"]),
-        ("ru_RU",       ["ru_ru", "ru", "en"]),
-        ("fr_FR",       ["fr_fr", "fr", "en"]),
-        ("",            ["en"]),
+        ("zh", ["zh_hans", "zh", "en"]),
+        ("zh_CN", ["zh_hans", "zh_cn", "zh", "en"]),
+        ("zh_SG", ["zh_hans", "zh_sg", "zh", "en"]),
+        ("zh-Hans", ["zh_hans", "zh", "en"]),
+        ("zh-Hans-CN", ["zh_hans", "zh_cn", "zh", "en"]),
+        ("zh_TW", ["zh_hant", "zh_tw", "zh", "en"]),
+        ("zh_HK", ["zh_hant", "zh_hk", "zh", "en"]),
+        ("zh_MO", ["zh_hant", "zh_mo", "zh", "en"]),
+        ("zh-Hant", ["zh_hant", "zh", "en"]),
+        ("zh-Hant-TW", ["zh_hant", "zh_tw", "zh", "en"]),
+        ("zh_XX", ["zh_hans", "zh_xx", "zh", "en"]),
+        ("en_US", ["en_us", "en"]),
+        ("en_GB", ["en_gb", "en"]),
+        ("en_AU", ["en_au", "en"]),
+        ("en", ["en"]),
+        ("ja_JP", ["ja_jp", "ja", "en"]),
+        ("ja", ["ja", "en"]),
+        ("de_DE", ["de_de", "de", "en"]),
+        ("ru_RU", ["ru_ru", "ru", "en"]),
+        ("fr_FR", ["fr_fr", "fr", "en"]),
+        ("", ["en"]),
     ]
     print('候选列表验证:')
     ok = True
     for raw_case, expected in cases:
         got = resolve_language_candidates(raw_case)
-        # 期望值手工写了未去重的中间态，这里用去重后比较更稳妥
         expected_dedup = _dedup(expected)
         status = 'OK  ' if got == expected_dedup else 'FAIL'
         if got != expected_dedup:
@@ -395,8 +492,59 @@ if __name__ == '__main__':
     print(get_text('Text without defined@somewhere'))
     print(get_text('Text without defined'))
 
+    # ---- init_language / init_language_as 集成测试 ----
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        packs = {
+            'en.json': {'hello': 'Hello', 'only_en': 'Only EN'},
+            'zh.json': {'hello': '你好', 'only_zh': '只有中文'},
+            'zh_tw.json': {'hello': '你好（繁）'},
+            'zh_cn.json': {'hello': '你好（简）'},
+        }
+        for fname, content in packs.items():
+            with open(os.path.join(tmp, fname), 'w', encoding='utf-8') as f:
+                json.dump(content, f, ensure_ascii=False)
+
+        orig_get = get_system_language
+        try:
+            # 模拟系统语言为 zh_TW：自动检测应加载 en -> zh -> zh_tw
+            globals()['get_system_language'] = lambda: 'zh_TW'
+            with _lock:
+                _data.clear()
+            loaded = init_language(tmp)
+            print(f'\n[自动检测] 系统 zh_TW -> 实际加载 {loaded!r}')
+            print(f'  hello    = {get_text("hello")!r}   (期望 zh_tw: 你好（繁）)')
+            print(f'  only_zh  = {get_text("only_zh")!r} (期望回落 zh: 只有中文)')
+            print(f'  only_en  = {get_text("only_en")!r} (期望回落 en: Only EN)')
+
+            # 系统语言仍是 zh_TW，但手工指定 zh_CN：
+            # 跳过系统检测，按 zh_CN 的候选加载 en -> zh -> zh_cn
+            with _lock:
+                _data.clear()
+            loaded = init_language_as('zh_CN', tmp)
+            print(f'\n[强制指定] 系统 zh_TW，指定 zh_CN -> 实际加载 {loaded!r}')
+            print(f'  hello    = {get_text("hello")!r}   (期望 zh_cn: 你好（简）)')
+            print(f'  only_zh  = {get_text("only_zh")!r} (期望回落 zh: 只有中文)')
+            print(f'  only_en  = {get_text("only_en")!r} (期望回落 en: Only EN)')
+
+            # 强制指定一个语言包不存在的语言：应回退到 fallback_lang
+            with _lock:
+                _data.clear()
+            loaded = init_language_as('ja_JP', tmp)
+            print(f'\n[强制指定] 指定 ja_JP（无语言包）-> 实际加载 {loaded!r} (期望 en)')
+            print(f'  hello    = {get_text("hello")!r}   (期望 en: Hello)')
+
+            # 空字符串：应回退到 fallback_lang
+            with _lock:
+                _data.clear()
+            loaded = init_language_as('', tmp)
+            print(f'\n[强制指定] 空字符串 -> 实际加载 {loaded!r} (期望 en)')
+        finally:
+            globals()['get_system_language'] = orig_get
+
     # ---- 语言检测 ----
-    raw = get_system_language()
-    candidates = resolve_language_candidates(raw)
-    print(f'\n系统语言原始值: {raw!r}')
-    print(f'候选资源键:     {candidates}')
+    raw_main = get_system_language()
+    candidates_main = resolve_language_candidates(raw_main)
+    print(f'\n系统语言原始值: {raw_main!r}')
+    print(f'候选资源键:     {candidates_main}')

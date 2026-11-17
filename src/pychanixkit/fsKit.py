@@ -2,6 +2,7 @@ import base64
 import hashlib
 import io
 import logging
+import os
 import sys
 import zlib
 from pathlib import Path
@@ -13,34 +14,62 @@ logger: logging.Logger = logging.getLogger(__name__)
 # 图标转 PNG 时的最大边长
 _ICON_MAX_SIDE = 128
 
+# 哈希/校验计算的分块大小
+_HASH_CHUNK_SIZE = 64 * 1024
+
+# 当前平台的图标扩展名
 EXT_ICON: str = {
-    'win32': 'ico',
-    'darwin': 'icns',
-}.get(sys.platform, 'png')
+    'win32': '.ico',
+    'darwin': '.icns',
+}.get(sys.platform, '.png')
 
+# 当前平台的可执行文件扩展名；macOS 可执行文件通常无扩展名，
+# 这里保留 'bin' 作为约定，调用方按需处理
 EXT_BIN: str = {
-    'win32': 'exe',
-    'darwin': 'bin',
-}.get(sys.platform, 'bin')
+    'win32': '.exe',
+    'darwin': '.bin',
+}.get(sys.platform, '.bin')
 
 
-def crc32(filename: str, chunk_size: int = 64 * 1024) -> str:
+def crc32(filename: Path | str, chunk_size: int = _HASH_CHUNK_SIZE) -> str:
     """
-    计算指定文件的 crc32 校验和
+    计算指定文件的 CRC32 校验和。
+
+    Args:
+        filename (Path | str): 文件路径。
+        chunk_size (int): 分块大小，默认 64KB。
+
+    Returns:
+        str: 8 位小写十六进制字符串。
+
+    Raises:
+        FileNotFoundError: 文件不存在。
+        OSError: 读取失败。
     """
     checksum = 0
-    with open(filename, 'rb') as f:
+    with Path(filename).open('rb') as f:
         while chunk := f.read(chunk_size):
             checksum = zlib.crc32(chunk, checksum)
     return f"{checksum & 0xffffffff:08x}"
 
 
-def sha256(filename: str, chunk_size: int = 64 * 1024) -> str:
+def sha256(filename: Path | str, chunk_size: int = _HASH_CHUNK_SIZE) -> str:
     """
-    计算指定文件的 sha256 校验和
+    计算指定文件的 SHA-256 校验和。
+
+    Args:
+        filename (Path | str): 文件路径。
+        chunk_size (int): 分块大小，默认 64KB。
+
+    Returns:
+        str: 64 位小写十六进制字符串。
+
+    Raises:
+        FileNotFoundError: 文件不存在。
+        OSError: 读取失败。
     """
     h = hashlib.sha256()
-    with open(filename, 'rb') as f:
+    with Path(filename).open('rb') as f:
         while chunk := f.read(chunk_size):
             h.update(chunk)
     return h.hexdigest()
@@ -48,41 +77,69 @@ def sha256(filename: str, chunk_size: int = 64 * 1024) -> str:
 
 def len2str4human(length: int) -> str:
     """
-    将文件的字节数长度转换为人类可读的字符串
+    将字节数转换为人类可读的字符串（如 '1.50 MB'）。
+
+    Args:
+        length (int): 字节数，负数按 0 处理。
+
+    Returns:
+        str: 带单位的字符串，保留两位小数。
     """
+    if length < 0:
+        length = 0
+
     suffixes = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
     suffix_index = 0
+    value = float(length)
 
-    while length >= 1024 and suffix_index < len(suffixes) - 1:
-        length /= 1024.0
+    while value >= 1024 and suffix_index < len(suffixes) - 1:
+        value /= 1024.0
         suffix_index += 1
 
-    return f'{length:.2f} {suffixes[suffix_index]}B'
+    return f'{value:.2f} {suffixes[suffix_index]}B'
 
 
-def sizeof(path: str) -> int:
+def sizeof(path: Path | str) -> int:
     """
-    获取指定文件或者目录的大小（字节数）
+    获取指定文件或目录的大小（字节数）。
+
+    目录只统计文件内容总和，不含目录自身元数据；符号链接不跟随，
+    指向文件的符号链接按链接本身大小计入；无权限的子项跳过并记 warning。
+
+    Args:
+        path (Path | str): 文件或目录路径。
+
+    Returns:
+        int: 字节数。
+
+    Raises:
+        FileNotFoundError: 路径不存在。
     """
-    path_obj: Path = Path(path)
+    path_obj = Path(path)
     if path_obj.is_file():
-        # 如果是文件，返回文件大小
         return path_obj.stat().st_size
-    elif path_obj.is_dir():
-        # 如果是目录，递归计算所有文件的总大小
-        total_size = 0
-        for sub_path in path_obj.rglob('*'):  # rglob 递归地遍历目录
-            if sub_path.is_file():
-                total_size += sub_path.stat().st_size
-        return total_size
-    else:
-        # 如果路径不存在或不是文件也不是目录，抛出异常
-        raise ValueError(f"The specified path {path} does not exist or is not a file or directory.")
+    if path_obj.is_dir():
+        total = 0
+        for root, dirs, files in os.walk(path_obj, followlinks=False):
+            for name in files:
+                sub = Path(root) / name
+                if sub.is_symlink():
+                    try:
+                        total += sub.lstat().st_size
+                    except OSError as e:
+                        logger.warning(f'sizeof lstat failed [{sub}]: {e}')
+                    continue
+                try:
+                    total += sub.stat().st_size
+                except OSError as e:
+                    logger.warning(f'sizeof stat failed [{sub}]: {e}')
+        return total
+    raise FileNotFoundError(f'Path not found: {path}')
 
 
-def sizeofInStr4human(path: str) -> str:
+def sizeofInStr4human(path: Path | str) -> str:
     """
-    获取指定文件或者目录的大小（类可读字符串）
+    获取指定文件或目录的大小（人类可读字符串）。
     """
     return len2str4human(sizeof(path))
 
@@ -114,6 +171,8 @@ def icon_to_png_base64(icon_path: Path | str) -> str | None:
     多帧 ICO 取最大帧，超过 128 时等比缩到 128（不放大），
     兼顾清晰度和 base64 体积。
 
+    仅支持 ICO 和 PNG；ICNS 等格式请先用 icnsutil 转换，本函数返回 None。
+
     Args:
         icon_path (Path | str): ICO 或 PNG 文件路径。
 
@@ -124,8 +183,13 @@ def icon_to_png_base64(icon_path: Path | str) -> str | None:
     if not path.is_file():
         return None
 
+    suffix = path.suffix.lower()
+    if suffix not in ('.png', '.ico'):
+        logger.warning(f'Unsupported icon format [{path}], only .ico/.png supported')
+        return None
+
     # PNG 直接读字节，避免无意义的重新编码
-    if path.suffix.lower() == '.png':
+    if suffix == '.png':
         try:
             return base64.b64encode(path.read_bytes()).decode('ascii')
         except OSError as e:
@@ -137,11 +201,13 @@ def icon_to_png_base64(icon_path: Path | str) -> str | None:
         img.load()
 
         # ICO 多帧时取最大帧
-        sizes = img.info.get('sizes')
-        if sizes is not None:
-            sizes_list = list(sizes)
-            max_size = max(sizes_list, key=lambda s: s[0] * s[1])
-            img = img.getimage(max_size)
+        if img.format == 'ICO':
+            sizes = img.info.get('sizes')
+            getimage = getattr(img, 'getimage', None)
+            if sizes and callable(getimage):
+                sizes_list = list(sizes)
+                max_size = max(sizes_list, key=lambda s: s[0] * s[1])
+                img = getimage(max_size)
 
         if img.mode != 'RGBA':
             img = img.convert('RGBA')

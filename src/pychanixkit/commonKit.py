@@ -1,17 +1,31 @@
+from __future__ import annotations
+
+import logging
+import os
 import random
 import socket
 import sys
-import os
+
+logger: logging.Logger = logging.getLogger(__name__)
+
 
 def parse_arg_to_dict(argv: list[str] | None = None) -> dict[str, str]:
     """解析命令行参数，支持 --key value 和 --key=value 两种形式。
 
-    - 选项前缀支持 '-' 和 '--'。
-    - 遇到单独的 '--' 时终止选项解析，其后的 token 全部视为值/位置参数。
+    - 选项前缀支持 '-' 和 '--'；单独的 '-' 会被忽略。
+    - 遇到单独的 '--' 时终止选项解析，其后的 token 全部忽略。
     - 一个选项后跟多个非选项 token 时，用空格拼接为一个值。
     - 重复 key 后者覆盖前者。
     - 无值选项记为 ''。
     - 孤儿值（前面没有 key 的 token）被忽略。
+    - 不做引号解析；带空格的参数请由上层用 shlex.split 预处理。
+    - 不支持短选项组合（如 -abc 视为 key 'abc'）。
+
+    Args:
+        argv (list[str] | None): 参数列表（含程序名）。为 None 时使用 sys.argv。
+
+    Returns:
+        dict[str, str]: 解析后的键值对。
     """
     tokens = (sys.argv if argv is None else argv)[1:]
     ret: dict[str, str] = {}
@@ -20,103 +34,111 @@ def parse_arg_to_dict(argv: list[str] | None = None) -> dict[str, str]:
     while i < n:
         tok = tokens[i]
 
-        # 终止符：'--' 之后不再解析为选项
         if tok == '--':
-            i += 1
-            while i < n:
-                # 这里按需处理位置参数；当前策略：忽略
-                i += 1
             break
 
-        if not tok.startswith('-'):
-            i += 1                       # 孤儿值：忽略
+        if not tok.startswith('-') or tok == '-':
+            i += 1
             continue
 
         k = tok.lstrip('-')
         i += 1
 
-        if '=' in k:                     # --key=value
+        if not k:
+            continue
+
+        if '=' in k:
             k, _, val = k.partition('=')
             if k:
                 ret[k] = val
             continue
 
-        vals = []                        # --key value1 value2 ...
+        vals: list[str] = []
         while i < n and not tokens[i].startswith('-') and tokens[i] != '--':
             vals.append(tokens[i])
             i += 1
-        if k:
-            ret[k] = ' '.join(vals)
+        ret[k] = ' '.join(vals)
 
     return ret
 
-# 当前运行是否编译过
+
 def is_compiled() -> bool:
     """
-    是否在打包编译环境中运行，支持 pyinstaller 和 nuitka。
+    是否在打包编译环境中运行，支持 PyInstaller 和 Nuitka。
 
-    :return: 如果是打包编译过的返回 True，否则返回 False。
-    :rtype: bool
+    Returns:
+        bool: 打包编译环境返回 True，源码运行返回 False。
     """
-    # 如何判断当前被编译过了？
-    #       pyinstall       getattr(sys, 'frozen', False) = True
-    #       nuitka          '__compiled__' in globals()
-    # if_frozen = getattr(sys, 'frozen', False)
-    # if_nuitka = '__compiled__' in globals()
-    # Nuitka 编译后的程序会在 sys.flags 中添加 nuitka 标志，值为 1：
-    #       is_nuitka = getattr(sys.flags, 'nuitka', 0) == 1
-    # Nuitka 会向 sys 模块注入版本信息属性 nuitka_version：
-    #       is_nuitka = hasattr(sys, 'nuitka_version')
-    # Nuitka 会在编译后的模块中设置 __compiled__ 字典，包含编译元数据（如 nuitka_version）：
-    return ('__compiled__' in globals()) or (getattr(sys, 'frozen', False))
+    if getattr(sys, 'frozen', False):
+        return True
+    if '__compiled__' in globals():
+        return True
+    if getattr(sys.flags, 'nuitka', 0) == 1:
+        return True
+    if hasattr(sys, 'nuitka_version'):
+        return True
+    return False
 
 
-def is_onefile() -> bool:
+def is_nuitka_onefile() -> bool:
     """
-    是否打包编译环境后的单文件模式，仅支持 nuitka。
+    是否 Nuitka 单文件（onefile）模式。
 
-    :return: 如果是单文件模式返回 True，否则返回 False。
-    :rtype: bool
+    PyInstaller 的 onefile 模式不适用本函数，请用 sys._MEIPASS 判断。
+
+    Returns:
+        bool: Nuitka onefile 模式返回 True，否则 False。
     """
-    # TODO 当前只验证了 win 系统
-    # onefile 模式下 nuitka 会创建系统环境变量：
-    # NUITKA_ONEFILE_PARENT : 父进程号（就是 onefile 打包文件的进程号，这个进程解压文件到临时目录，并开启子进程执行真正的可执行文件）
-    # NUITKA_ONEFILE_DIRECTORY : onefile 打包文件的目录路径
     return "NUITKA_ONEFILE_PARENT" in os.environ
 
 
-def find_free_port_for_webview(host: str = '127.0.0.1', min_port: int = 1025, max_port: int | None = None,
+def find_free_port_for_webview(host: str = '127.0.0.1',
+                               min_port: int = 1025,
+                               max_port: int | None = None,
                                max_retries: int = 20) -> int:
-    """专为 pywebview 定制的空闲端口查找器"""
+    """
+    为 pywebview 查找一个空闲端口。
 
-    # 1. 自动分配模式（最推荐：速度快、100%由OS保障无冲突）
+    @warning
+    这是“尽力而为”的查找，不是原子操作。返回端口后到 pywebview 实际 bind
+    之间，端口可能被其他进程抢走。pywebview 启动失败时应重试。
+    Windows 下 SO_REUSEADDR 语义与 Linux 不同，此函数只做基础检查。
+
+    Args:
+        host (str): 绑定的地址，应与 pywebview 实际绑定的地址一致。
+        min_port (int): 手动范围模式的最小端口（含）。
+        max_port (int | None): 最大端口（含）。为 None 时使用 OS 自动分配。
+        max_retries (int): 手动范围模式下最多尝试的端口数。
+
+    Returns:
+        int: 可用的端口号。
+
+    Raises:
+        RuntimeError: 自动分配失败，或手动范围模式重试后无可用端口。
+        ValueError: min_port > max_port。
+    """
     if max_port is None:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        # 允许端口在快速释放后立刻被 pywebview 重复绑定
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind((host, 0))
-            port = s.getsockname()[1]
-            return port
+            return s.getsockname()[1]
         except OSError as e:
-            raise RuntimeError(f"操作系统自动分配端口失败: {e}")
+            raise RuntimeError(f"操作系统自动分配端口失败: {e}") from e
         finally:
-            s.close()  # 必须关闭，交给 pywebview 重新绑定
+            s.close()
 
-    # 2. 手动指定范围模式
     if min_port > max_port:
         raise ValueError(f"最小端口 ({min_port}) 不能大于最大端口 ({max_port})")
 
-    total_range = max_port - min_port + 1
-    actual_retries = min(max_retries, total_range)
-    tested_ports = set()
+    ports = list(range(min_port, max_port + 1))
+    random.shuffle(ports)
+    tested = 0
 
-    while len(tested_ports) < actual_retries:
-        port = random.randint(min_port, max_port)
-        if port in tested_ports:
-            continue
-        tested_ports.add(port)
-
+    for port in ports:
+        if tested >= max_retries:
+            break
+        tested += 1
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
@@ -125,6 +147,8 @@ def find_free_port_for_webview(host: str = '127.0.0.1', min_port: int = 1025, ma
         except OSError:
             continue
         finally:
-            s.close()  # 测试成功也必须关闭
+            s.close()
 
-    raise RuntimeError(f"在 {min_port}-{max_port} 范围内重试 {actual_retries} 次后，未找到可用端口。")
+    raise RuntimeError(
+        f"在 {min_port}-{max_port} 范围内重试 {tested} 次后，未找到可用端口。"
+    )
