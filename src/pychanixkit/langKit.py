@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 from _thread import LockType
+from pathlib import Path
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -295,9 +296,10 @@ def scan_language_files(lang_dir: str) -> dict[str, str]:
     """
     result: dict[str, str] = {}
     try:
-        for name in os.listdir(lang_dir):
-            if name.lower().endswith(".json"):
-                result[name[:-5].lower()] = name
+        if Path(lang_dir).is_dir():
+            for name in os.listdir(lang_dir):
+                if name.lower().endswith(".json"):
+                    result[name[:-5].lower()] = name
     except OSError:
         logger.exception(f'Failed to scan language dir: {lang_dir}')
     return result

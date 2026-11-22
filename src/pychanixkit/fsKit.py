@@ -23,8 +23,6 @@ EXT_ICON: str = {
     'darwin': '.icns',
 }.get(sys.platform, '.png')
 
-# 当前平台的可执行文件扩展名；macOS 可执行文件通常无扩展名，
-# 这里保留 'bin' 作为约定，调用方按需处理
 EXT_BIN: str = {
     'win32': '.exe',
     'darwin': '.bin',
@@ -116,8 +114,10 @@ def sizeof(path: Path | str) -> int:
         FileNotFoundError: 路径不存在。
     """
     path_obj = Path(path)
+
     if path_obj.is_file():
         return path_obj.stat().st_size
+
     if path_obj.is_dir():
         total = 0
         for root, dirs, files in os.walk(path_obj, followlinks=False):
@@ -223,4 +223,24 @@ def icon_to_png_base64(icon_path: Path | str) -> str | None:
 
     except Exception as e:
         logger.warning(f'Icon convert failed [{path}]: {e}')
+        return None
+
+
+def read_text_quietly(file: Path | str, encoding: str = 'utf-8-sig') -> str | None:
+    """
+    从文件中读取字符串，出现任何问题返回 None
+    Args:
+        file: 文件路径名
+        encoding: 编码格式，默认为 utf-8-sig
+
+    Returns:
+        文件字符串内容或 None
+    """
+
+    try:
+        return Path(file).read_text(encoding=encoding)
+    except OSError:
+        return None
+    except UnicodeDecodeError as e:
+        logger.warning(f'Failed to decode event js [{file}]: {e}')
         return None
