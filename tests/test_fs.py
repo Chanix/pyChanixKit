@@ -127,3 +127,87 @@ def test_图标_不支持的格式(tmp_path):
 def test_图标_扩展名常量与平台匹配():
     expected = {'win32': '.ico', 'darwin': '.icns'}.get(sys.platform, '.png')
     assert fsKit.EXT_ICON == expected
+
+def test_目录统计_子目录不可读时跳过并继续(tmp_path, monkeypatch):
+    (tmp_path / 'ok.bin').write_bytes(b'1234')
+    (tmp_path / 'denied').mkdir()
+    (tmp_path / 'denied' / 'x.bin').write_bytes(b'999999')
+
+    real_scandir = fsKit.os.scandir
+
+    def fake_scandir(path):
+        if str(path).endswith('denied'):
+            raise PermissionError('access denied')
+        return real_scandir(path)
+
+    monkeypatch.setattr(fsKit.os, 'scandir', fake_scandir)
+    assert fsKit.sizeof(tmp_path) == 4          # 只统计可读部分，不抛异常
+
+
+PNG_MAGIC = bytes([0x89]) + b'PNG'
+
+def test_图标_ICO_转_PNG_并缩到_128(tmp_path):
+    pytest.importorskip('PIL')
+    from PIL import Image
+
+    src = tmp_path / 'big.ico'
+    Image.new('RGBA', (256, 256), (0, 128, 255, 255)).save(src, format='ICO', sizes=[(256, 256)])
+
+    got = fsKit.icon_to_png_base64(src)
+    assert got is not None
+    raw = base64.b64decode(got)
+    assert raw[:4] == PNG_MAGIC                      # 输出确实是 PNG
+    out = tmp_path / 'out.png'
+    out.write_bytes(raw)
+    with Image.open(out) as im:
+        assert im.size == (128, 128)                 # 超过 128 时等比缩到 128
+
+
+def test_图标_小_ICO_不放大(tmp_path):
+    pytest.importorskip('PIL')
+    from PIL import Image
+
+    src = tmp_path / 'small.ico'
+    Image.new('RGBA', (16, 16), (255, 0, 0, 255)).save(src, format='ICO', sizes=[(16, 16)])
+
+    got = fsKit.icon_to_png_base64(src)
+    assert got is not None
+    out = tmp_path / 'out.png'
+    out.write_bytes(base64.b64decode(got))
+    with Image.open(out) as im:
+        assert im.size == (16, 16)                   # 不放大
+
+
+def test_图标_多帧_ICO_取最大帧(tmp_path):
+    pytest.importorskip('PIL')
+    from PIL import Image
+
+    src = tmp_path / 'a.ico'
+    Image.new('RGBA', (256, 256), (0, 128, 255, 255)).save(
+        src, format='ICO', sizes=[(16, 16), (32, 32), (256, 256)])
+
+    got = fsKit.icon_to_png_base64(src)
+    assert got is not None
+    out = tmp_path / 'out.png'
+    out.write_bytes(base64.b64decode(got))
+    with Image.open(out) as im:
+        assert im.size == (128, 128)                 # 取 256 那帧再缩到 128
+
+
+def test_图标_只支持_ico_和_png(tmp_path):
+    """契约：其他格式（含 BMP/JPG/ICNS）返回 None 并记 warning，不做隐式转换。"""
+    f = tmp_path / 'a.bmp'
+    f.write_bytes(b'BM' + bytes(100))
+    assert fsKit.icon_to_png_base64(f) is None
+
+
+def test_图标_损坏的_ICO_返回_None(tmp_path):
+    f = tmp_path / 'broken.ico'
+    f.write_bytes(b'not really an icon')
+    assert fsKit.icon_to_png_base64(f) is None
+
+
+def test_图标_大写扩展名也能识别(tmp_path):
+    f = tmp_path / 'A.PNG'
+    f.write_bytes(PNG_1PX)
+    assert fsKit.icon_to_png_base64(f) is not None

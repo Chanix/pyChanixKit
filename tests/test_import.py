@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SRC = str(Path(__file__).resolve().parents[1] / 'src')
 
 
@@ -63,3 +65,12 @@ def test_未知属性抛_AttributeError():
 def test_dir_包含全部子模块():
     out = run("import pychanixkit;print(sorted(pychanixkit.__all__))")
     assert out == "['commonKit', 'fsKit', 'jsonKit', 'langKit']"
+
+
+def test_同进程_未知属性与_dir():
+    """子进程用例覆盖不到这里的行号，同进程再验一次（也让 coverage 记到账）。"""
+    import pychanixkit
+
+    with pytest.raises(AttributeError):
+        _ = pychanixkit.not_a_module
+    assert 'fsKit' in dir(pychanixkit)

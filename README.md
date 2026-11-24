@@ -39,7 +39,7 @@ fsKit.sizeof_in_str4human('build')   # '128.40 MB'（目录递归累加）
 fsKit.sha256('a.bin')                # 分块计算，64 位十六进制
 fsKit.crc32('a.bin')                 # 8 位十六进制
 fsKit.read_text_quietly('a.txt')     # 读取失败/编码不符返回 None，不抛异常
-fsKit.icon_to_png_base64('a.ico')    # 任意图片 → 32×32 PNG 的 base64
+fsKit.icon_to_png_base64('a.ico')    # ICO/PNG → PNG base64（多帧取最大，超 128 缩到 128）
 ```
 
 > Pillow 只在 `icon_to_png_base64` 里延迟导入，不做图标转换就不需要安装它。
@@ -73,5 +73,10 @@ commonKit.is_compiled()                     # 是否运行在 Nuitka 产物中
 ## 开发
 
 ```bash
-uv run pytest        # 122 个用例，约 1 秒
+uv run pytest          # 148 个用例，约 1 秒
+uv run pytest --cov    # 覆盖率报告（当前 90%，分支统计）
+uv run pytest -m slow  # 真机启动基座跑一个小应用（约 16 秒，默认不跑）
 ```
+
+`-m slow` 那组会用 `AYIYOYOYO_CORE` / `AYIYOYOYO_APPCHIPS` / `AYIYOYOYO_CHIP`
+三个环境变量定位基座仓库和小应用，换机器时覆盖它们即可。

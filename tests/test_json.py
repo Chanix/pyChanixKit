@@ -181,3 +181,28 @@ def test_不可序列化对象兜底为字符串():
 
     got = jsonify(lambda: Weird())()
     assert got == '<unserializable Weird>'
+
+
+def test_max_items_为_None_时不截断():
+    assert jsonify(max_items=None)(lambda: iter(range(5)))() == [0, 1, 2, 3, 4]
+
+
+def test_slots_对象():
+    class SlotOnly:
+        __slots__ = ('a', 'b', '_hidden')
+
+        def __init__(self, a):
+            self.a = a
+            self._hidden = 'x'
+            # b 故意不赋值：未赋值的 slot 应被跳过而不是抛异常
+
+    assert jsonify(lambda: SlotOnly(1))() == {'a': 1}
+    assert jsonify(include_private=True)(lambda: SlotOnly(1))() == {'a': 1, '_hidden': 'x'}
+
+
+def test_异步函数返回迭代器时物化():
+    @jsonify
+    async def fetch():
+        return (i for i in range(3))
+
+    assert asyncio.run(fetch()) == [0, 1, 2]

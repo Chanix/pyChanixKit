@@ -173,3 +173,21 @@ def test_真实语言包样例文件():
     assert langKit.load_from_json_file(str(p), need_clear=True) is True
     assert langKit.get_text('Quit@webview') == '退出'   # 精确命中
     assert langKit.get_text('Quit') == 'Quit'          # 无 "Quit" 键 → 原文
+
+
+def test_系统语言检测返回字符串():
+    assert isinstance(langKit.get_system_language(), str)
+
+
+def test_load_from_json_file_非_UTF8_内容返回_False(tmp_path):
+    p = tmp_path / 'gbk.json'
+    p.write_bytes('{"k": "中文"}'.encode('gbk'))
+    assert langKit.load_from_json_file(str(p)) is False
+
+
+def test_scan_language_files_读取失败时返回空(tmp_path, monkeypatch):
+    def boom(_):
+        raise PermissionError('denied')
+
+    monkeypatch.setattr(langKit.os, 'listdir', boom)
+    assert langKit.scan_language_files(str(tmp_path)) == {}
