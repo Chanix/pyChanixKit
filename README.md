@@ -2,12 +2,37 @@
 
 Chanix 常用的一些工具和函数。四个模块按需加载，`import pychanixkit` 本身几乎零成本。
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.12-blue.svg)](pyproject.toml)
+
+- **GitHub**：<https://github.com/Chanix/pyChanixKit>
+- **Gitea**（作者局域网主力）：<http://localhost:3000/Chanix/pyChanixKit>
+
+```bash
+git clone https://github.com/Chanix/pyChanixKit.git
+```
+
 ## 安装
 
 ```bash
 uv add pychanixkit          # 或 pip install pychanixkit
 uv sync                     # 开发：连带安装 pytest
 ```
+
+## 双远程（作者自用）
+
+本仓库同时维护两个远程：GitHub 是对外镜像，本机 Gitea 是日常主力。
+
+| 远程 | 用途 |
+|---|---|
+| `origin` → 本机 Gitea | 日常 `git push`，局域网秒级 |
+| `github` → GitHub | 需要对外同步时 `git push github main` |
+
+三条纪律：
+
+- **不要给 `github` 远程加 `-u`**——那会让 `branch.main.remote` 变成 `github`，之后裸 `git push` 就去走代理了，局域网反而不推。
+- **不要 `git push --mirror github`**——会删掉远端有、本地没有的 ref。
+- GitHub 访问经本机代理，代理配置写在**仓库本地**（`git config --local "http.https://github.com/.proxy" ...`），不使用全局环境变量，也不影响 Gitea。
 
 ## 模块
 
