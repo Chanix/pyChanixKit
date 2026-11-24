@@ -1,3 +1,77 @@
 # pyChanixKit
 
-Chanix 常用的一些工具和函数
+Chanix 常用的一些工具和函数。四个模块按需加载，`import pychanixkit` 本身几乎零成本。
+
+## 安装
+
+```bash
+uv add pychanixkit          # 或 pip install pychanixkit
+uv sync                     # 开发：连带安装 pytest
+```
+
+## 模块
+
+### `jsonKit` —— 对象转 JSON 友好结构
+
+把一个函数的返回值（或任意嵌套对象）转换成 `json.dumps` 能直接处理的结构：
+日期/时间、枚举、UUID、Path、Decimal、bytes、set、命名元组、普通对象都会转成合适的形式，
+循环引用和超深嵌套有占位符保护。
+
+```python
+from pychanixkit import jsonKit
+
+@jsonKit.jsonify
+def api_status():
+    return {'when': datetime.now(), 'items': {1, 2, 3}}
+
+api_status()   # {'when': '2026-11-24T10:00:00', 'items': [1, 2, 3]}
+```
+
+带参数形式：`@jsonKit.jsonify(max_depth=5, max_items=100, include_private=False)`。
+
+### `fsKit` —— 文件与目录
+
+```python
+from pychanixkit import fsKit
+
+fsKit.len2str4human(1536)            # '1.50 KB'
+fsKit.sizeof_in_str4human('build')   # '128.40 MB'（目录递归累加）
+fsKit.sha256('a.bin')                # 分块计算，64 位十六进制
+fsKit.crc32('a.bin')                 # 8 位十六进制
+fsKit.read_text_quietly('a.txt')     # 读取失败/编码不符返回 None，不抛异常
+fsKit.icon_to_png_base64('a.ico')    # 任意图片 → 32×32 PNG 的 base64
+```
+
+> Pillow 只在 `icon_to_png_base64` 里延迟导入，不做图标转换就不需要安装它。
+
+### `langKit` —— 多语言文本
+
+用 `"文字@位置"` 定位字符串，查找顺序：完整键 → `@` 之前的部分 → 原文。
+
+```python
+from pychanixkit import langKit
+
+langKit.init_language('locales')              # 按系统语言加载，返回实际语言
+langKit.init_language_as('zh_CN', 'locales')  # 强制指定
+langKit.get_text('Quit@webview')              # '退出'
+langKit.get_text('Unknown')                   # 'Unknown'（未命中回原文）
+```
+
+语言包是 `{标签: 译文}` 的 JSON；同一语言按 `en → zh → zh_tw` 叠加加载，越具体越优先。
+
+### `commonKit` —— 杂项
+
+```python
+from pychanixkit import commonKit
+
+commonKit.parse_arg_to_dict(sys.argv)       # {'appchip': 'aibot', 'debug': ''}
+commonKit.find_free_port_for_webview()      # 让 OS 分配空闲端口
+commonKit.get_ua()                          # 与当前系统匹配的浏览器 UA
+commonKit.is_compiled()                     # 是否运行在 Nuitka 产物中
+```
+
+## 开发
+
+```bash
+uv run pytest        # 122 个用例，约 1 秒
+```

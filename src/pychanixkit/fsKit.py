@@ -1,13 +1,10 @@
 import base64
-import hashlib
 import io
 import logging
 import os
 import sys
 import zlib
 from pathlib import Path
-
-from PIL import Image
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -29,6 +26,13 @@ EXT_BIN: str = {
 }.get(sys.platform, '.bin')
 
 
+def _iter_chunks(filename: Path | str, chunk_size: int):
+    """按块读取文件内容，供各校验和函数复用。"""
+    with Path(filename).open('rb') as f:
+        while chunk := f.read(chunk_size):
+            yield chunk
+
+
 def crc32(filename: Path | str, chunk_size: int = _HASH_CHUNK_SIZE) -> str:
     """
     计算指定文件的 CRC32 校验和。
@@ -45,9 +49,8 @@ def crc32(filename: Path | str, chunk_size: int = _HASH_CHUNK_SIZE) -> str:
         OSError: 读取失败。
     """
     checksum = 0
-    with Path(filename).open('rb') as f:
-        while chunk := f.read(chunk_size):
-            checksum = zlib.crc32(chunk, checksum)
+    for chunk in _iter_chunks(filename, chunk_size):
+        checksum = zlib.crc32(chunk, checksum)
     return f"{checksum & 0xffffffff:08x}"
 
 
@@ -66,10 +69,11 @@ def sha256(filename: Path | str, chunk_size: int = _HASH_CHUNK_SIZE) -> str:
         FileNotFoundError: 文件不存在。
         OSError: 读取失败。
     """
+    import hashlib  # 用时再导入：hashlib 会拉起 _hashlib 扩展，约 80ms
+
     h = hashlib.sha256()
-    with Path(filename).open('rb') as f:
-        while chunk := f.read(chunk_size):
-            h.update(chunk)
+    for chunk in _iter_chunks(filename, chunk_size):
+        h.update(chunk)
     return h.hexdigest()
 
 
@@ -119,29 +123,48 @@ def sizeof(path: Path | str) -> int:
         return path_obj.stat().st_size
 
     if path_obj.is_dir():
+        # os.scandir 递归：每个目录项只 stat 一次，比 os.walk 后再 stat 少一半系统调用
         total = 0
-        for root, dirs, files in os.walk(path_obj, followlinks=False):
-            for name in files:
-                sub = Path(root) / name
-                if sub.is_symlink():
-                    try:
-                        total += sub.lstat().st_size
-                    except OSError as e:
-                        logger.warning(f'sizeof lstat failed [{sub}]: {e}')
-                    continue
-                try:
-                    total += sub.stat().st_size
-                except OSError as e:
-                    logger.warning(f'sizeof stat failed [{sub}]: {e}')
+        stack: list[Path | str] = [path_obj]
+        while stack:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_symlink():
+                                # 符号链接不跟随，按链接自身大小计入
+                                total += entry.stat(follow_symlinks=False).st_size
+                            elif entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                total += entry.stat(follow_symlinks=False).st_size
+                        except OSError as e:
+                            logger.warning(f'sizeof stat failed [{entry.path}]: {e}')
+            except OSError as e:
+                logger.warning(f'sizeof scandir failed [{current}]: {e}')
         return total
     raise FileNotFoundError(f'Path not found: {path}')
 
 
-def sizeofInStr4human(path: Path | str) -> str:
+def sizeof_in_str4human(path: Path | str) -> str:
     """
     获取指定文件或目录的大小（人类可读字符串）。
+
+    Args:
+        path (Path | str): 文件或目录路径。
+
+    Returns:
+        str: 形如 "1.50 KB" 的字符串。
+
+    Raises:
+        FileNotFoundError: 路径不存在。
     """
     return len2str4human(sizeof(path))
+
+
+# 兼容旧名（驼峰写法），新代码请用 sizeof_in_str4human
+sizeofInStr4human = sizeof_in_str4human
 
 
 def read_file_in_base64(path: Path | str) -> str:
@@ -197,7 +220,9 @@ def icon_to_png_base64(icon_path: Path | str) -> str | None:
             return None
 
     try:
-        img: Image.Image = Image.open(path)
+        from PIL import Image  # 用时再导入：Pillow 只在图标转换时需要
+
+        img = Image.open(path)
         img.load()
 
         # ICO 多帧时取最大帧

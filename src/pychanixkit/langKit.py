@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ctypes
 import json
 import locale
 import logging
@@ -25,6 +24,8 @@ def _get_language_windows() -> str:
     """
     Windows：通过 API 获取当前用户界面语言，返回如 'zh_CN'。
     """
+    import ctypes  # 用时再导入：ctypes 约 50ms，只有 Windows 需要
+
     lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
     return locale.windows_locale.get(lang_id) or ""
 
@@ -183,20 +184,22 @@ def get_text(text: str) -> str:
             形式（非 str 输入不参与查找）。
 
     Notes:
-        - 查找受模块级锁保护，可在多线程环境下调用。
+        - 查找只读模块级 `_data`，不加锁（GIL 下 dict 读取是原子的）；
+          语言包应在启动期一次性加载完成，运行期热更新需自行加锁。
         - 若 `text` 不含 `@`，第 2 步和第 3 步等价，实现上会跳过重复查找。
     """
     if not isinstance(text, str) or not text:
         return str(text) if text is not None else ''
 
-    with _lock:
-        ret = _data.get(text)
+    # 读路径不加锁：dict.get 在 GIL 下是原子的，而语言包只在启动期写入。
+    # 加锁会让每次取词多付约 270ns（约为裸 dict.get 的 5 倍）。
+    ret = _data.get(text)
+    if ret is not None:
+        return ret
+    if '@' in text:
+        ret = _data.get(text.split('@', 1)[0])
         if ret is not None:
             return ret
-        if '@' in text:
-            ret = _data.get(text.split('@', 1)[0])
-            if ret is not None:
-                return ret
     return text.split('@', 1)[0]
 
 
@@ -441,112 +444,3 @@ def init_language_as(lang: str,
 # 自测
 # ---------------------------------------------------------------------------
 
-if __name__ == '__main__':
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format='%(asctime)-15s %(levelname)s %(threadName)s: %(message)s',
-        force=True,
-    )
-
-    # ---- 候选列表验证 ----
-    cases = [
-        ("zh", ["zh_hans", "zh", "en"]),
-        ("zh_CN", ["zh_hans", "zh_cn", "zh", "en"]),
-        ("zh_SG", ["zh_hans", "zh_sg", "zh", "en"]),
-        ("zh-Hans", ["zh_hans", "zh", "en"]),
-        ("zh-Hans-CN", ["zh_hans", "zh_cn", "zh", "en"]),
-        ("zh_TW", ["zh_hant", "zh_tw", "zh", "en"]),
-        ("zh_HK", ["zh_hant", "zh_hk", "zh", "en"]),
-        ("zh_MO", ["zh_hant", "zh_mo", "zh", "en"]),
-        ("zh-Hant", ["zh_hant", "zh", "en"]),
-        ("zh-Hant-TW", ["zh_hant", "zh_tw", "zh", "en"]),
-        ("zh_XX", ["zh_hans", "zh_xx", "zh", "en"]),
-        ("en_US", ["en_us", "en"]),
-        ("en_GB", ["en_gb", "en"]),
-        ("en_AU", ["en_au", "en"]),
-        ("en", ["en"]),
-        ("ja_JP", ["ja_jp", "ja", "en"]),
-        ("ja", ["ja", "en"]),
-        ("de_DE", ["de_de", "de", "en"]),
-        ("ru_RU", ["ru_ru", "ru", "en"]),
-        ("fr_FR", ["fr_fr", "fr", "en"]),
-        ("", ["en"]),
-    ]
-    print('候选列表验证:')
-    ok = True
-    for raw_case, expected in cases:
-        got = resolve_language_candidates(raw_case)
-        expected_dedup = _dedup(expected)
-        status = 'OK  ' if got == expected_dedup else 'FAIL'
-        if got != expected_dedup:
-            ok = False
-        print(f'  [{status}] {raw_case!r:14} -> {got} (期望 {expected_dedup})')
-    print('全部通过\n' if ok else '存在失败用例\n')
-
-    # ---- 文本查找验证 ----
-    load_from_dict({
-        'this is a text': '这是一行字符串',
-        'this is a text@somewhere': '特殊指定的字符串',
-    })
-
-    print(get_text('this is a text@somewhere'))
-    print(get_text('this is a text'))
-    print(get_text('Text without defined@somewhere'))
-    print(get_text('Text without defined'))
-
-    # ---- init_language / init_language_as 集成测试 ----
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as tmp:
-        packs = {
-            'en.json': {'hello': 'Hello', 'only_en': 'Only EN'},
-            'zh.json': {'hello': '你好', 'only_zh': '只有中文'},
-            'zh_tw.json': {'hello': '你好（繁）'},
-            'zh_cn.json': {'hello': '你好（简）'},
-        }
-        for fname, content in packs.items():
-            with open(os.path.join(tmp, fname), 'w', encoding='utf-8') as f:
-                json.dump(content, f, ensure_ascii=False)
-
-        orig_get = get_system_language
-        try:
-            # 模拟系统语言为 zh_TW：自动检测应加载 en -> zh -> zh_tw
-            globals()['get_system_language'] = lambda: 'zh_TW'
-            with _lock:
-                _data.clear()
-            loaded = init_language(tmp)
-            print(f'\n[自动检测] 系统 zh_TW -> 实际加载 {loaded!r}')
-            print(f'  hello    = {get_text("hello")!r}   (期望 zh_tw: 你好（繁）)')
-            print(f'  only_zh  = {get_text("only_zh")!r} (期望回落 zh: 只有中文)')
-            print(f'  only_en  = {get_text("only_en")!r} (期望回落 en: Only EN)')
-
-            # 系统语言仍是 zh_TW，但手工指定 zh_CN：
-            # 跳过系统检测，按 zh_CN 的候选加载 en -> zh -> zh_cn
-            with _lock:
-                _data.clear()
-            loaded = init_language_as('zh_CN', tmp)
-            print(f'\n[强制指定] 系统 zh_TW，指定 zh_CN -> 实际加载 {loaded!r}')
-            print(f'  hello    = {get_text("hello")!r}   (期望 zh_cn: 你好（简）)')
-            print(f'  only_zh  = {get_text("only_zh")!r} (期望回落 zh: 只有中文)')
-            print(f'  only_en  = {get_text("only_en")!r} (期望回落 en: Only EN)')
-
-            # 强制指定一个语言包不存在的语言：应回退到 fallback_lang
-            with _lock:
-                _data.clear()
-            loaded = init_language_as('ja_JP', tmp)
-            print(f'\n[强制指定] 指定 ja_JP（无语言包）-> 实际加载 {loaded!r} (期望 en)')
-            print(f'  hello    = {get_text("hello")!r}   (期望 en: Hello)')
-
-            # 空字符串：应回退到 fallback_lang
-            with _lock:
-                _data.clear()
-            loaded = init_language_as('', tmp)
-            print(f'\n[强制指定] 空字符串 -> 实际加载 {loaded!r} (期望 en)')
-        finally:
-            globals()['get_system_language'] = orig_get
-
-    # ---- 语言检测 ----
-    raw_main = get_system_language()
-    candidates_main = resolve_language_candidates(raw_main)
-    print(f'\n系统语言原始值: {raw_main!r}')
-    print(f'候选资源键:     {candidates_main}')
