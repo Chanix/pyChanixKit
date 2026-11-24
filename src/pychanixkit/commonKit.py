@@ -156,6 +156,15 @@ def find_free_port_for_webview(host: str = '127.0.0.1',
 
 
 def get_ua_windows() -> str:
+    """
+    生成 Windows 上的浏览器 UA 字符串。
+
+    从注册表读取本机 Edge（也就是 WebView2 运行时）的主版本号，让 UA 里的
+    Chrome 版本与真实内核一致；注册表里取不到时退回 130。
+
+    Returns:
+        str: 形如 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/130.0.0.0 Safari/537.36"。
+    """
     import winreg
 
     major_version = '130'  # 兜底主版本号
@@ -190,6 +199,15 @@ def get_ua_windows() -> str:
 
 
 def get_ua_macos() -> str:
+    """
+    生成 macOS 上的浏览器 UA 字符串。
+
+    优先向系统 WebKit 索取真实的 userAgent（需要 PyObjC 的 WebKit 模块），
+    取不到时退回固定的 Safari 串。只在 macOS 上有意义。
+
+    Returns:
+        str: 浏览器 UA；任何异常都退回固定串，不抛异常。
+    """
     fallback_ua = (
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
         'AppleWebKit/605.1.15 (KHTML, like Gecko)'
@@ -207,6 +225,15 @@ def get_ua_macos() -> str:
 
 
 def get_ua_linux() -> str:
+    """
+    生成 Linux 上的浏览器 UA 字符串。
+
+    优先从 WebKitGTK 读取真实 userAgent（gi 绑定的 WebKit2，依次试 4.1 / 4.0），
+    取不到时退回固定的 Ubuntu x86_64 串。只在 Linux 上有意义。
+
+    Returns:
+        str: 浏览器 UA；任何异常都退回固定串，不抛异常。
+    """
     fallback_ua = (
         'Mozilla/5.0 (X11; Ubuntu; Linux x86_64) '
         'AppleWebKit/605.1.15 (KHTML, like Gecko)'
@@ -229,6 +256,15 @@ def get_ua_linux() -> str:
 
 
 def get_ua() -> str:
+    """
+    按当前平台返回浏览器 UA 字符串。
+
+    给 pywebview 之类需要 UA 的组件用：Windows 从注册表凑出 Edge 版本，
+    macOS / Linux 向系统 WebKit 索取，未知平台用固定的 Chrome 串兜底。
+
+    Returns:
+        str: 与当前平台匹配的浏览器 UA；任何情况下都不抛异常。
+    """
     system = platform.system()
 
     if system == 'Windows':
