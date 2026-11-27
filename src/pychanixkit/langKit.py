@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 import locale
 import logging
 import os
@@ -26,7 +27,9 @@ def _get_language_windows() -> str:
     """
     import ctypes  # 用时再导入：ctypes 约 50ms，只有 Windows 需要
 
-    lang_id = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+    # windll 只在 Windows 的 typeshed 中存在；本函数只在 Windows 上被调用
+    ct: Any = ctypes
+    lang_id = ct.windll.kernel32.GetUserDefaultUILanguage()
     return locale.windows_locale.get(lang_id) or ""
 
 

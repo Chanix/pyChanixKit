@@ -34,6 +34,10 @@ jobs:
       - name: 类型检查（mypy）
         run: uv run mypy
 
+      - name: 类型检查（macOS 平台类型）
+        if: matrix.os == 'ubuntu-latest'
+        run: uv run mypy --platform darwin
+
       - name: 测试（含覆盖率）
         run: uv run pytest --cov --cov-report=term-missing
 

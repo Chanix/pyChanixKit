@@ -1,4 +1,5 @@
 import platform
+from typing import Any
 
 
 def get_ua_windows() -> str:
@@ -13,6 +14,9 @@ def get_ua_windows() -> str:
     """
     import winreg
 
+    # 非 Windows 平台的 typeshed 里 winreg 没有成员定义；本函数只在 Windows 上被调用
+    reg: Any = winreg
+
     major_version = '130'  # 兜底主版本号
     guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
     reg_paths = [
@@ -21,13 +25,13 @@ def get_ua_windows() -> str:
     ]
 
     found = False
-    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+    for root in (reg.HKEY_LOCAL_MACHINE, reg.HKEY_CURRENT_USER):
         if found:
             break
         for path in reg_paths:
             try:
-                with winreg.OpenKey(root, path) as key:
-                    val, _ = winreg.QueryValueEx(key, 'pv')
+                with reg.OpenKey(root, path) as key:
+                    val, _ = reg.QueryValueEx(key, 'pv')
                     if isinstance(val, str) and val:
                         first_part = val.split('.')[0]
                         if first_part.isdigit():
