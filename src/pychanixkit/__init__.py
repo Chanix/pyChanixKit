@@ -1,9 +1,9 @@
 """pyChanixKit —— Chanix 的 Python 工具箱。
 
-四个模块按需加载（PEP 562）：`import pychanixkit` 本身几乎零成本，
+五个模块按需加载（PEP 562）：`import pychanixkit` 本身几乎零成本，
 只有真正访问某个模块时才导入它，避免「用 jsonKit 也要装 Pillow」。
 
-    from pychanixkit import fsKit, jsonKit, langKit, commonKit
+    from pychanixkit import fsKit, jsonKit, langKit, commonKit, webviewKit
 
     @jsonKit.jsonify
     def api(self):
@@ -12,7 +12,7 @@
 
 from importlib import import_module
 
-__all__ = ["langKit", "commonKit", "fsKit", "jsonKit"]
+__all__ = ["langKit", "commonKit", "fsKit", "jsonKit", "webviewKit"]
 
 
 def __getattr__(name: str):

@@ -1,6 +1,8 @@
 # pyChanixKit
 
-Chanix 常用的一些工具和函数。四个模块按需加载，`import pychanixkit` 本身几乎零成本。
+Chanix 常用的一些工具和函数，作者自用为主，不喜勿喷。
+
+五个模块按需加载，`import pychanixkit` 本身几乎零成本。
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12-blue.svg)](pyproject.toml)
@@ -89,11 +91,23 @@ langKit.get_text('Unknown')                   # 'Unknown'（未命中回原文�
 ```python
 from pychanixkit import commonKit
 
-commonKit.parse_arg_to_dict(sys.argv)       # {'appchip': 'aibot', 'debug': ''}
-commonKit.find_free_port_for_webview()      # 让 OS 分配空闲端口
-commonKit.get_ua()                          # 与当前系统匹配的浏览器 UA
-commonKit.is_compiled()                     # 是否运行在 Nuitka 产物中
+commonKit.parse_arg_to_dict(sys.argv)   # {'appchip': 'aibot', 'debug': ''}
+commonKit.find_free_port_for_webview()  # 让 OS 分配空闲端口
+commonKit.is_compiled()                 # 是否运行在 Nuitka 产物中
 ```
+
+### `webviewKit` —— 浏览器 UA
+
+```python
+from pychanixkit import webviewKit
+
+webviewKit.get_ua()   # 与当前系统匹配的浏览器 UA
+```
+
+Windows 从注册表读出本机 Edge（WebView2 运行时）的主版本号，让 UA 里的 Chrome 版本跟真实内核一致；
+macOS / Linux 向系统 WebKit 索取真实 userAgent；都取不到时退回固定串，**任何情况都不抛异常**。
+
+需要单独调用某个平台的实现时，用 `get_ua_windows()` / `get_ua_macos()` / `get_ua_linux()`。
 
 ## 开发
 

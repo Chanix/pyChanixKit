@@ -64,7 +64,7 @@ def test_未知属性抛_AttributeError():
 
 def test_dir_包含全部子模块():
     out = run("import pychanixkit;print(sorted(pychanixkit.__all__))")
-    assert out == "['commonKit', 'fsKit', 'jsonKit', 'langKit']"
+    assert out == "['commonKit', 'fsKit', 'jsonKit', 'langKit', 'webviewKit']"
 
 
 def test_同进程_未知属性与_dir():

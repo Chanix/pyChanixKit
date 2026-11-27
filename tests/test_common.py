@@ -3,7 +3,7 @@ import socket
 
 import pytest
 
-from pychanixkit import commonKit
+from pychanixkit import commonKit, webviewKit
 
 
 def test_解析_空格分隔():
@@ -87,7 +87,7 @@ def test_源码运行不算编译环境():
 
 
 def test_get_ua_返回浏览器标识():
-    ua = commonKit.get_ua()
+    ua = webviewKit.get_ua()
     assert isinstance(ua, str) and ua.startswith('Mozilla/5.0')
 
 
@@ -140,15 +140,15 @@ def test_端口_自动分配失败时包装为_RuntimeError(monkeypatch):
     ('Linux', 'get_ua_linux'),
 ])
 def test_get_ua_按平台分派(monkeypatch, system, attr):
-    monkeypatch.setattr(commonKit.platform, 'system', lambda: system)
-    monkeypatch.setattr(commonKit, attr, lambda: f'UA-{system}')
-    assert commonKit.get_ua() == f'UA-{system}'
+    monkeypatch.setattr(webviewKit.platform, 'system', lambda: system)
+    monkeypatch.setattr(webviewKit, attr, lambda: f'UA-{system}')
+    assert webviewKit.get_ua() == f'UA-{system}'
 
 
 @pytest.mark.parametrize('fn', ['get_ua_macos', 'get_ua_linux'])
 def test_其他平台无绑定环境时回退(fn):
     """在 Windows 上跑 mac/linux 分支：取不到 WebKit 绑定就该返回兜底 UA。"""
-    ua = getattr(commonKit, fn)()
+    ua = getattr(webviewKit, fn)()
     assert ua.startswith('Mozilla/5.0')
 
 
@@ -158,6 +158,6 @@ def test_is_compiled_识别_JsapiLab_全局(monkeypatch):
 
 
 def test_get_ua_未知平台走_else(monkeypatch):
-    monkeypatch.setattr(commonKit.platform, 'system', lambda: 'FreeBSD')
-    ua = commonKit.get_ua()
+    monkeypatch.setattr(webviewKit.platform, 'system', lambda: 'FreeBSD')
+    ua = webviewKit.get_ua()
     assert isinstance(ua, str) and ua.startswith('Mozilla/5.0')
