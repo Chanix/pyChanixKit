@@ -11,9 +11,10 @@
 """
 
 from importlib import import_module
-from importlib.metadata import PackageNotFoundError, version as _dist_version
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _dist_version
 
-__all__ = ["langKit", "commonKit", "fsKit", "jsonKit", "webviewKit"]
+__all__ = ["commonKit", "fsKit", "jsonKit", "langKit", "webviewKit"]
 
 try:
     __version__ = _dist_version("pychanixkit")

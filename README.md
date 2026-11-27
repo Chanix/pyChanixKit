@@ -1,40 +1,47 @@
 # pyChanixKit
 
-作者自己常用的一些工具和函数。自用为主，不喜勿喷。
+Chanix 的 Python 工具箱：JSON 友好序列化、多语言文本、文件与校验和、WebView UA 探测。
 
-五个模块按需加载，`import pychanixkit` 本身几乎零成本。
+[![CI](https://github.com/Chanix/pyChanixKit/actions/workflows/ci.yml/badge.svg)](https://github.com/Chanix/pyChanixKit/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Chanix/pyChanixKit/blob/main/LICENSE)
+[![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/Chanix/pyChanixKit/blob/main/pyproject.toml)
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.12-blue.svg)](pyproject.toml)
-
-- **GitHub**：<https://github.com/Chanix/pyChanixKit>
-- **Gitea**（作者局域网主力）：<http://localhost:3000/Chanix/pyChanixKit>
-
-```bash
-git clone https://github.com/Chanix/pyChanixKit.git
-```
+A small Python toolkit: JSON-friendly serialization, i18n text lookup, filesystem helpers,
+and WebView user-agent detection.
 
 ## 安装
 
 ```bash
-uv add pychanixkit          # 或 pip install pychanixkit
-uv sync                     # 开发：连带安装 pytest
+pip install pychanixkit            # 核心功能，零第三方依赖
+pip install "pychanixkit[icon]"    # 需要图标转换时（引入 Pillow）
 ```
 
-## 双远程（作者自用）
+尚未发布到 PyPI 时，可以直接从 GitHub 装：
 
-本仓库同时维护两个远程：GitHub 是外部镜像，本机 Gitea 是日常主力。
+```bash
+pip install git+https://github.com/Chanix/pyChanixKit.git
+```
 
-| 远程 | 用途 |
-|---|---|
-| `origin` → 本机 Gitea | 日常 `git push`，局域网秒级 |
-| `github` → GitHub | 需要对外同步时 `git push github main` |
+## 特性
 
-三条纪律：
+- **轻**：五个子模块按需加载（PEP 562），`import pychanixkit` 约 3 ms，不拖 Pillow、不读注册表。
+- **零依赖**：核心功能只用标准库；只有图标转换需要 Pillow，做成可选 extra。
+- **有类型**：公开 API 全带注解，随包提供 `py.typed`。
+- **可预期**：不做隐式降级——不支持的输入明确返回 `None` 并记日志，而不是抛意外异常。
 
-- **不要给 `github` 远程加 `-u`**——那会让 `branch.main.remote` 变成 `github`，之后裸 `git push` 就去走代理了，局域网反而不推。
-- **不要 `git push --mirror github`**——会删掉远端有、本地没有的 ref。
-- GitHub 访问经本机代理，代理配置写在**仓库本地**（`git config --local "http.https://github.com/.proxy" ...`），不使用全局环境变量，也不影响 Gitea。
+## 快速开始
+
+```python
+from datetime import datetime
+
+from pychanixkit import jsonKit
+
+@jsonKit.jsonify
+def status():
+    return {'when': datetime.now(), 'tags': {1, 2, 3}}
+
+status()   # {'when': '2026-11-24T10:00:00', 'tags': [1, 2, 3]}
+```
 
 ## 模块
 
@@ -109,13 +116,27 @@ macOS / Linux 向系统 WebKit 索取真实 userAgent；都取不到时退回固
 
 需要单独调用某个平台的实现时，用 `get_ua_windows()` / `get_ua_macos()` / `get_ua_linux()`。
 
+## 兼容性
+
+- Python 3.12 及以上
+- Windows / macOS / Linux；与平台相关的只有几处：`webviewKit` 的 UA 探测、`fsKit` 的
+  默认图标扩展名（`.ico` / `.icns` / `.png`）
+- Windows 的 UA 依赖读取注册表里的 WebView2 版本，读不到就退回固定版本号
+
 ## 开发
 
 ```bash
-uv run pytest          # 148 个用例，约 1 秒
-uv run pytest --cov    # 覆盖率报告（当前 90%，分支统计）
-uv run pytest -m slow  # 真机启动基座跑一个小应用（约 16 秒，默认不跑）
+uv sync                 # 依赖 + 开发工具（pytest / ruff / mypy）
+uv run pytest           # 149 个用例，约 2 秒
+uv run pytest --cov     # 覆盖率（当前 90%，含分支）
+uv run pytest -m slow   # 真机启动 ayiyoyoyo 基座跑一个小应用（约 16 秒，默认跳过）
+uv run ruff check src tests
+uv run mypy
 ```
 
-`-m slow` 那组会用 `AYIYOYOYO_CORE` / `AYIYOYOYO_APPCHIPS` / `AYIYOYOYO_CHIP`
-三个环境变量定位基座仓库和小应用，换机器时覆盖它们即可。
+`-m slow` 那组用 `AYIYOYOYO_CORE` / `AYIYOYOYO_APPCHIPS` / `AYIYOYOYO_CHIP`
+三个环境变量定位基座仓库和小应用。
+
+## 许可
+
+MIT，见 [LICENSE](https://github.com/Chanix/pyChanixKit/blob/main/LICENSE)。

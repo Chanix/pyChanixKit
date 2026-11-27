@@ -12,16 +12,17 @@ JSON 友好结构（dict / list / str / int / float / bool / None）。
 from __future__ import annotations
 
 import collections.abc
+import contextlib
 import datetime
 import enum
 import functools
 import inspect
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, TypeVar
 
 try:  # numpy 可选
     # noinspection package-requirements
@@ -167,13 +168,12 @@ def _recursive_convert(
     if isinstance(obj, (list, tuple, set, frozenset)):
         _seen.add(obj_id)
         try:
+            items: Any = obj
             if isinstance(obj, (set, frozenset)):
                 try:
                     items = sorted(obj)
                 except TypeError:
                     items = list(obj)
-            else:
-                items = obj
             return [
                 _recursive_convert(
                     item, _seen, _depth + 1,
@@ -193,10 +193,8 @@ def _recursive_convert(
     for name in slots:
         if not include_private and name.startswith("_"):
             continue
-        try:
+        with contextlib.suppress(AttributeError):  # slot 未赋值
             attrs[name] = getattr(obj, name)
-        except AttributeError:
-            pass  # slot 未赋值
 
     if hasattr(obj, "__dict__"):
         for name, value in vars(obj).items():
@@ -290,11 +288,11 @@ def jsonify(
     """
 
     def decorator(fn: F) -> F:
-        convert_kwargs = dict(
-            include_private=include_private,
-            max_depth=max_depth,
-            max_items=max_items,
-        )
+        convert_kwargs = {
+            'include_private': include_private,
+            'max_depth': max_depth,
+            'max_items': max_items,
+        }
 
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)

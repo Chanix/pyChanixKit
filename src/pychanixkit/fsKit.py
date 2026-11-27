@@ -5,6 +5,7 @@ import os
 import sys
 import zlib
 from pathlib import Path
+from typing import Any
 
 logger: logging.Logger = logging.getLogger(__name__)
 
@@ -222,7 +223,7 @@ def icon_to_png_base64(icon_path: Path | str) -> str | None:
     try:
         from PIL import Image  # 用时再导入：Pillow 只在图标转换时需要
 
-        img = Image.open(path)
+        img: Any = Image.open(path)
         img.load()
 
         # ICO 多帧时取最大帧

@@ -126,7 +126,7 @@ def test_图标_不支持的格式(tmp_path):
 
 def test_图标_扩展名常量与平台匹配():
     expected = {'win32': '.ico', 'darwin': '.icns'}.get(sys.platform, '.png')
-    assert fsKit.EXT_ICON == expected
+    assert expected == fsKit.EXT_ICON
 
 def test_目录统计_子目录不可读时跳过并继续(tmp_path, monkeypatch):
     (tmp_path / 'ok.bin').write_bytes(b'1234')

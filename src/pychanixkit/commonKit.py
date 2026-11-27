@@ -75,9 +75,7 @@ def is_compiled() -> bool:
         return True
     if getattr(sys.flags, 'nuitka', 0) == 1:
         return True
-    if hasattr(sys, 'nuitka_version'):
-        return True
-    return False
+    return hasattr(sys, 'nuitka_version')
 
 
 def is_nuitka_onefile() -> bool:

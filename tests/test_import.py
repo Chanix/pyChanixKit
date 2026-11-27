@@ -17,6 +17,7 @@ def run(code: str) -> str:
         capture_output=True, text=True,
         env={'PYTHONPATH': SRC, 'PATH': ''},
         timeout=120,
+        check=False,
     )
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()

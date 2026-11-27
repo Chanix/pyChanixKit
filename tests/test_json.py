@@ -127,8 +127,7 @@ def test_深度超限返回占位符():
 
 def test_生成器物化_并受_max_items_限制():
     def gen(n):
-        for i in range(n):
-            yield i
+        yield from range(n)
 
     assert jsonify(lambda: gen(3))() == [0, 1, 2]
     assert jsonify(max_items=3)(lambda: gen(100))() == [0, 1, 2]
@@ -189,7 +188,7 @@ def test_max_items_为_None_时不截断():
 
 def test_slots_对象():
     class SlotOnly:
-        __slots__ = ('a', 'b', '_hidden')
+        __slots__ = ('_hidden', 'a', 'b')
 
         def __init__(self, a):
             self.a = a

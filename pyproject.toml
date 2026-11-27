@@ -27,9 +27,10 @@ classifiers = [
     "Topic :: Utilities",
     "Typing :: Typed",
 ]
-dependencies = [
-    "pillow>=13.0.0",
-]
+
+
+[project.optional-dependencies]
+icon = ["pillow>=13.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/Chanix/pyChanixKit"
@@ -44,7 +45,29 @@ build-backend = "uv_build"
 dev = [
     "pytest>=8.0",
     "pytest-cov>=7.1.0",
+    "ruff>=0.9",
+    "mypy>=1.11",
+    "pillow>=13.0.0",  # dev 用：图标转换的测试需要它
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
+ignore = [
+    "N999",   # 模块名沿用 langKit / commonKit 等历史驼峰命名，改名会破坏下游 import
+    "RUF001", # 注释里的中文全角标点是有意的
+    "RUF002",
+    "RUF003",
+    "UP047",  # 不迁到 PEP 695 的 `def jsonify[F](...)` 语法，保持与旧版类型检查器/IDE 兼容
+]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
