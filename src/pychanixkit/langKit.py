@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 import locale
 import logging
 import os
@@ -10,6 +9,7 @@ import sys
 import threading
 from _thread import LockType
 from pathlib import Path
+from typing import Any
 
 logger: logging.Logger = logging.getLogger(__name__)
 
