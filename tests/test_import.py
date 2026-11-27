@@ -74,3 +74,15 @@ def test_同进程_未知属性与_dir():
     with pytest.raises(AttributeError):
         _ = pychanixkit.not_a_module
     assert 'fsKit' in dir(pychanixkit)
+
+
+def test_版本号与_pyproject_一致():
+    """__version__ 来自安装元数据，必须与 pyproject 的 version 对齐（改版本号后要 uv sync）。"""
+    import tomllib
+
+    import pychanixkit
+
+    root = Path(__file__).resolve().parents[1]
+    with open(root / 'pyproject.toml', 'rb') as f:
+        expected = tomllib.load(f)['project']['version']
+    assert pychanixkit.__version__ == expected

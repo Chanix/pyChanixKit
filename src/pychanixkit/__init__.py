@@ -11,8 +11,14 @@
 """
 
 from importlib import import_module
+from importlib.metadata import PackageNotFoundError, version as _dist_version
 
 __all__ = ["langKit", "commonKit", "fsKit", "jsonKit", "webviewKit"]
+
+try:
+    __version__ = _dist_version("pychanixkit")
+except PackageNotFoundError:  # 源码树里未经安装直接 import 时
+    __version__ = "0.0.0+unknown"
 
 
 def __getattr__(name: str):
