@@ -5,10 +5,36 @@ description = "Chanix's python kit"
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-requires-python = "~=3.12.0"
+requires-python = ">=3.12.0"
+authors = [{ name = "Chanix" }]
+keywords = [
+    "json",
+    "serialization",
+    "i18n",
+    "localization",
+    "toolkit",
+    "utilities",
+    "user-agent",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
 dependencies = [
     "pillow>=13.0.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Chanix/pyChanixKit"
+Repository = "https://github.com/Chanix/pyChanixKit"
+Issues = "https://github.com/Chanix/pyChanixKit/issues"
 
 [build-system]
 requires = ["uv_build>=0.12.0,<0.13.0"]
