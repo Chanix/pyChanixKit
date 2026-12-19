@@ -6,7 +6,7 @@ Chanix 的 Python 工具箱：JSON 友好序列化、多语言文本、文件与
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Chanix/pyChanixKit/blob/main/LICENSE)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://github.com/Chanix/pyChanixKit/blob/main/pyproject.toml)
 
-A small Python toolkit: JSON-friendly serialization, i18n text lookup, filesystem helpers,
+A small Python toolkit for me(Chanix) only: JSON-friendly serialization, i18n text lookup, filesystem helpers,
 and WebView user-agent detection.
 
 ## 安装
@@ -21,6 +21,12 @@ pip install "pychanixkit[icon]"    # 需要图标转换时（引入 Pillow）
 ```bash
 pip install git+https://github.com/Chanix/pyChanixKit.git
 ```
+
+或直接在本地：
+```bash
+uv add -e /home/Chanix/pyChanixKit.git
+```
+
 
 ## 特性
 
