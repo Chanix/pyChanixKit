@@ -1,4 +1,5 @@
 import platform
+import threading
 from typing import Any
 
 
@@ -62,6 +63,10 @@ def get_ua_macos() -> str:
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
         'AppleWebKit/605.1.15 (KHTML, like Gecko)'
     )
+    # WKWebView 是 AppKit/WebKit 对象，只能在主线程创建；JSAPI 调用可能发生在工作线程，
+    # 在工作线程创建会直接触发 SIGILL 崩溃。此时直接返回兜底 UA，避免整个进程崩溃。
+    if threading.current_thread() is not threading.main_thread():
+        return fallback_ua
     try:
         import WebKit
 
